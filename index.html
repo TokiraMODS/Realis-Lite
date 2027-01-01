@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Realis Lite — Minecraft Shader Lab</title>
+<meta name="description" content="Run Minecraft Java shaderpacks (Iris/OptiFine) in the browser and review them in a compact all-biomes world." />
+<link rel="stylesheet" href="styles.css" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%232b2b2b'/%3E%3Crect x='22' y='22' width='56' height='56' fill='%236fae3f'/%3E%3Crect x='22' y='54' width='56' height='24' fill='%2379553a'/%3E%3C/svg%3E" />
+</head>
+<body>
+<div id="app">
+  <canvas id="gl" aria-label="Minecraft shader world viewport"></canvas>
+
+  <div id="loading" class="overlay-card">
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>Realis Lite <span>Sha​der Lab</span></h1>
+    <p id="loadingText">Starting…</p>
+    <p class="loading-note" id="loadingNote">Loads the bundled Realis shaderpack and compiles it for WebGL2.</p>
+  </div>
+
+  <div id="dropOverlay" hidden>
+    <div class="drop-card">
+      <strong>Drop a shaderpack</strong>
+      <span>.zip, a pack folder, or shader files — it will be compiled and loaded here.</span>
+    </div>
+  </div>
+
+  <header id="topbar">
+    <button id="menuToggle" class="icon-btn" title="Toggle panel (H)" aria-label="Toggle panel">☰</button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <strong>Realis Lite</strong>
+        <small>Minecraft Shader Lab</small>
+      </div>
+    </div>
+    <div id="statusPill" class="status-pill" title="Renderer status">initialising…</div>
+    <div class="top-actions">
+      <button id="tourBtn" class="btn" title="Fly through the biomes (T)">▶ Biome tour</button>
+      <button id="resetViewBtn" class="btn btn-ghost" title="Back to spawn (R)">Reset view</button>
+      <button id="fullscreenBtn" class="btn btn-ghost" title="Fullscreen">Fullscreen</button>
+    </div>
+  </header>
+
+  <aside id="panel" aria-label="Controls">
+    <section class="panel-section">
+      <h2>Shaderpack</h2>
+      <div class="btn-row">
+        <label class="btn btn-primary file-btn">Open .zip<input id="zipInput" type="file" accept=".zip,application/zip" hidden /></label>
+        <label class="btn file-btn">Open folder<input id="folderInput" type="file" webkitdirectory multiple hidden /></label>
+      </div>
+      <p class="hint">Or drag &amp; drop a pack anywhere. Iris/OptiFine <code>.zip</code> packs work as-is — shaders are never modified.</p>
+      <label class="field"><span>Quality profile</span>
+        <select id="profileSelect"><option value="">Pack default</option></select>
+      </label>
+      <label class="field"><span>Render scale</span>
+        <select id="renderScaleSelect">
+          <option value="0.5">50%</option>
+          <option value="0.66">66%</option>
+          <option value="0.8">80%</option>
+          <option value="1">100%</option>
+          <option value="1.25">125%</option>
+        </select>
+      </label>
+      <label class="field"><span>View distance</span>
+        <select id="renderDistSelect">
+          <option value="96">96 blocks</option>
+          <option value="144">144 blocks</option>
+          <option value="192" selected>192 blocks</option>
+          <option value="288">288 blocks</option>
+          <option value="10000">Whole island</option>
+        </select>
+      </label>
+      <label class="check"><input id="autoQualityToggle" type="checkbox" checked /> Auto quality (keeps FPS smooth)</label>
+      <label class="check"><input id="simpleToggle" type="checkbox" /> Built-in fallback renderer (ignore pack)</label>
+      <button id="reloadPackBtn" class="btn btn-block">Reload bundled Realis pack</button>
+    </section>
+
+    <section class="panel-section">
+      <h2>World &amp; camera</h2>
+      <div class="btn-row">
+        <button id="modeBtn" class="btn" title="Toggle fly/walk (V)">Mode: Fly</button>
+        <button id="lockBtn" class="btn btn-primary" title="Capture the mouse">▶ Capture mouse</button>
+      </div>
+      <p class="hint" id="controlHint">Click the view to capture the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Space</kbd>/<kbd>C</kbd> up/down · <kbd>Shift</kbd> sprint · scroll = speed · <kbd>F</kbd> teleport to crosshair · double-click teleports.</p>
+      <label class="field"><span>Field of view</span>
+        <input id="fovRange" type="range" min="50" max="100" step="1" value="72" />
+      </label>
+      <label class="field"><span>Time of day <output id="timeLabel">09:00</output></span>
+        <input id="timeRange" type="range" min="0" max="23999" step="10" value="3000" />
+      </label>
+      <label class="check"><input id="dayCycleToggle" type="checkbox" /> Animate day cycle</label>
+      <label class="field"><span>Weather</span>
+        <select id="weatherSelect">
+          <option value="clear">Clear</option>
+          <option value="overcast">Overcast</option>
+          <option value="rain" selected>Rain</option>
+          <option value="snow">Snowfall</option>
+        </select>
+      </label>
+      <label class="check"><input id="handToggle" type="checkbox" /> Held torch (hand light)</label>
+      <label class="check"><input id="outlineToggle" type="checkbox" checked /> Block outline</label>
+      <button id="lightningBtn" class="btn btn-block" title="Trigger a lightning flash (L)">⚡ Trigger lightning</button>
+      <h3>Teleport to biome</h3>
+      <div id="biomeChips" class="chips"></div>
+    </section>
+
+    <section class="panel-section">
+      <h2>Shader settings
+        <button id="resetSettingsBtn" class="btn btn-ghost btn-small" title="Clear custom overrides">Reset</button>
+      </h2>
+      <div id="settingsRoot"><p class="hint">Settings from <code>shaders.properties</code> appear here once a pack is loaded.</p></div>
+    </section>
+
+    <section class="panel-section">
+      <h2>Diagnostics</h2>
+      <div id="diagSummary" class="hint">No shaderpack loaded yet.</div>
+      <button id="diagToggleBtn" class="btn btn-block">Show compile log</button>
+      <pre id="diagLog" hidden></pre>
+    </section>
+
+    <section class="panel-section footer-note">
+      <p class="hint">The island packs every major overworld biome within a few hundred blocks of spawn, with mountain biomes to the north-east. Shader files are compiled in your browser and never altered.</p>
+    </section>
+  </aside>
+
+  <div id="hud">
+    <div id="hudBiome">—</div>
+    <small id="hudCoords">—</small>
+  </div>
+
+  <div id="statsBar">
+    <span id="statFps">— fps</span><span class="sep"></span>
+    <span id="statCalls">— calls</span><span class="sep"></span>
+    <span id="statTris">— tris</span><span class="sep"></span>
+    <span id="statPack">no pack</span>
+  </div>
+
+  <div id="crosshair" aria-hidden="true"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<script type="importmap">
+{ "imports": {} }
+</script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
