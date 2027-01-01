@@ -7,6 +7,7 @@ import * as M from './mat4.js';
 import { readZip } from './zip.js';
 import { ShaderPack, computeEffectiveSettings } from './pack.js';
 import { Renderer } from './renderer.js';
+import { SoftRenderer } from './softgl.js';
 import { generateWorld, raycastVoxel, SEA_LEVEL } from './world.js';
 import { tileUV } from './textures.js';
 
@@ -1110,16 +1111,35 @@ function setupUI() {
     try { await loadBundledPack(); } catch (err) { toast(`Bundled pack failed: ${err.message}`, 5000); }
   });
 
-  // Drag & drop
+  // Drag & drop (self-healing: also hides on dragend / blur / timeout so a
+  // missed dragleave can never leave the overlay stuck on screen)
   const overlay = $('dropOverlay');
   let dragDepth = 0;
-  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; overlay.hidden = false; });
-  window.addEventListener('dragover', (e) => e.preventDefault());
-  window.addEventListener('dragleave', (e) => { dragDepth--; if (dragDepth <= 0) { dragDepth = 0; overlay.hidden = true; } });
+  let overlayTimer = null;
+  const hideOverlay = () => { dragDepth = 0; overlay.hidden = true; clearTimeout(overlayTimer); };
+  const isFileDrag = (e) => {
+    const t = e.dataTransfer?.types;
+    return !!t && (typeof t.includes === 'function' ? t.includes('Files') : Array.from(t).includes('Files'));
+  };
+  window.addEventListener('dragenter', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    overlay.hidden = false;
+    clearTimeout(overlayTimer);
+    overlayTimer = setTimeout(hideOverlay, 5000);
+  });
+  window.addEventListener('dragover', (e) => { if (isFileDrag(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', (e) => {
+    if (!isFileDrag(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) hideOverlay();
+  });
+  window.addEventListener('dragend', hideOverlay);
+  window.addEventListener('blur', hideOverlay);
   window.addEventListener('drop', async (e) => {
     e.preventDefault();
-    dragDepth = 0;
-    overlay.hidden = true;
+    hideOverlay();
     const files = await walkDataTransfer(e.dataTransfer.items);
     if (!files.length) return;
     const zip = files.find(f => /\.zip$/i.test(f.name));
@@ -1176,6 +1196,24 @@ function setupUI() {
     $('diagToggleBtn').textContent = el.hidden ? 'Show compile log' : 'Hide compile log';
     if (!el.hidden) updateDiagnostics();
   });
+
+  // Touch movement buttons (shown on coarse pointers via CSS)
+  document.querySelectorAll('#touchControls [data-key]').forEach((btn) => {
+    const code = btn.dataset.key;
+    const press = (e) => { e.preventDefault(); keys.add(code); btn.classList.add('active'); };
+    const release = () => { keys.delete(code); btn.classList.remove('active'); };
+    btn.addEventListener('pointerdown', press);
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('pointerleave', release);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  });
+
+  // On small screens start with the panel hidden so the world is visible
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    document.body.classList.add('panel-hidden');
+    $('panel')?.classList.add('hidden');
+  }
 
   window.addEventListener('resize', resizeCanvas);
 }
@@ -1296,15 +1334,32 @@ async function boot() {
   state.cam.yaw = s.yaw;
   state.cam.pitch = s.pitch;
 
-  setLoading('Initialising WebGL2 renderer…');
+  setLoading('Initialising renderer…');
   await nextFrame();
+  let glError = null;
   try {
     state.renderer = new Renderer(canvas);
   } catch (e) {
-    setLoading(`WebGL2 unavailable: ${e.message}`);
-    $('loadingNote').textContent = 'This app needs WebGL2. Try a recent Chrome, Edge, Firefox or Safari. The world map and controls on the left still describe the island.';
-    setStatus('WebGL2 unavailable', 'warn');
+    glError = e;
+    // WebGL2 unavailable (some mobile webviews / old browsers): fall back to
+    // the built-in software renderer so the world stays explorable.
+    try {
+      state.renderer = new SoftRenderer(canvas);
+    } catch { /* reported below */ }
+  }
+  if (!state.renderer) {
+    $('loading').classList.add('error');
+    setLoading(`Renderer unavailable: ${(glError && glError.message) || glError}`);
+    $('loadingNote').textContent = 'This app needs WebGL2 (or a 2D canvas). Please try a recent Chrome, Edge, Firefox or Safari — ideally on desktop. The panel on the left still describes the island.';
+    setStatus('Renderer unavailable', 'warn');
     return;
+  }
+  if (state.renderer.kind === 'software') {
+    setStatus('software renderer — WebGL2 unavailable', 'warn');
+    // CPU rasterisation is much cheaper with a tighter view distance.
+    state.renderDistance = 96;
+    const rdSel = $('renderDistSelect');
+    if (rdSel) rdSel.value = '96';
   }
   resizeCanvas();
   requestAnimationFrame(animate);
@@ -1312,6 +1367,9 @@ async function boot() {
   try {
     setLoading('Loading bundled Realis shaderpack…');
     await loadBundledPack();
+    if (state.renderer.kind === 'software') {
+      toast('WebGL2 is not available in this browser/webview, so a built-in software renderer is being used. The world is fully explorable, but shaderpack effects are simplified — open this page in desktop Chrome/Edge/Firefox for the full look.', 9000);
+    }
   } catch (e) {
     console.error(e);
     hideLoading();

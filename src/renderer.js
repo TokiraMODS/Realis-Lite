@@ -253,10 +253,20 @@ void main() {
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.gl = canvas.getContext('webgl2', {
-      antialias: false, depth: true, stencil: false, alpha: false,
-      powerPreference: 'high-performance', preserveDrawingBuffer: false,
-    });
+    // Some mobile webviews reject specific attribute sets (e.g. high-performance
+    // power preference); retry with progressively plainer options before giving up.
+    this.gl = null;
+    const attempts = [
+      { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false },
+      { antialias: false, depth: true, stencil: false, alpha: false, preserveDrawingBuffer: false },
+      { antialias: true, depth: true, stencil: false, alpha: false, preserveDrawingBuffer: false },
+      { depth: true, stencil: false, alpha: false },
+      {},
+    ];
+    for (const attrs of attempts) {
+      try { this.gl = canvas.getContext('webgl2', attrs); } catch { this.gl = null; }
+      if (this.gl) break;
+    }
     if (!this.gl) throw new Error('WebGL2 is not available in this browser.');
     const gl = this.gl;
     this.extFloat = !!gl.getExtension('EXT_color_buffer_float');

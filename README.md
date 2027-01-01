@@ -98,7 +98,7 @@ files on disk are untouched.
 
 ## Notes & limitations
 
-- Needs **WebGL2** (any modern desktop/mobile browser). Heavy packs (volumetric
+- Needs **WebGL2** (any modern desktop/mobile browser); where WebGL2 is unavailable, a built-in software (Canvas2D) renderer keeps the world explorable with simplified flat shading. Heavy packs (volumetric
   clouds, SSGI, SSR…) are GPU-hungry; the **Auto quality** toggle lowers render
   scale automatically if the FPS dips.
 - The translator targets the common Iris/OptiFine GLSL dialect. Exotic packs

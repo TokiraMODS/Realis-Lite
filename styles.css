@@ -77,6 +77,9 @@ html, body {
   z-index: 45;
   pointer-events: none;
 }
+/* The overlay's display:flex would otherwise override the hidden attribute. */
+#dropOverlay[hidden] { display: none !important; }
+.overlay-card.error .spinner { display: none; }
 .drop-card {
   background: var(--panel);
   border: 1px solid var(--border-strong);
@@ -348,6 +351,35 @@ kbd {
 
 body.panel-hidden #panel { display: none; }
 body.panel-hidden #hud { margin-left: 0; }
+
+/* ---------- touch controls (coarse pointers only) ---------- */
+#touchControls { display: none; }
+@media (pointer: coarse) {
+  #touchControls {
+    display: flex;
+    position: absolute;
+    left: 12px; right: 12px; bottom: 68px;
+    justify-content: space-between;
+    z-index: 14;
+    pointer-events: none;
+  }
+  .touch-cluster { display: flex; gap: 10px; pointer-events: auto; }
+  .touch-cluster button {
+    width: 58px; height: 58px;
+    border-radius: 50%;
+    background: rgba(16, 20, 28, 0.55);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-size: 20px;
+    backdrop-filter: blur(8px);
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .touch-cluster button.active { background: var(--accent); color: #10160a; }
+  #lockBtn { display: none; }
+}
 
 @media (max-width: 760px) {
   #panel { width: calc(100vw - 24px); top: 60px; bottom: 58px; }
