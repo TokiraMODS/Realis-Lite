@@ -53,6 +53,9 @@ function setLoading(text) {
 function hideLoading() {
   $('loading')?.classList.add('hidden');
   state.loading = false;
+  clearTimeout(state._skipTimer);
+  const b = $('skipShadersBtn');
+  if (b) b.hidden = true;
 }
 let toastTimer = null;
 function toast(msg, ms = 3200) {
@@ -816,7 +819,9 @@ async function loadPackFromEntries(entries, displayName) {
     populateProfiles(pack);
     setLoading('Compiling shaders for WebGL2…');
     await nextFrame();
-    await state.renderer.loadPack(pack, 'overworld', '', {});
+    await state.renderer.loadPack(pack, 'overworld', '', {}, (stage, i, n) => {
+      if (state.loading) setLoading(`Compiling shaders for WebGL2… ${stage} (${i}/${n})`);
+    });
     state.renderer.simpleMode = false;
     $('simpleToggle').checked = false;
     buildSettingsUI();
@@ -1107,6 +1112,18 @@ function setupUI() {
     await loadPackFromEntries(entries, files[0].webkitRelativePath?.split('/')[0] || 'Shader folder');
     e.target.value = '';
   });
+  $('skipShadersBtn')?.addEventListener('click', () => {
+    const u = new URL(window.location.href);
+    u.searchParams.set('soft', '1');
+    u.searchParams.delete('gl');
+    window.location.href = u.toString();
+  });
+  $('tryGlBtn')?.addEventListener('click', () => {
+    const u = new URL(window.location.href);
+    u.searchParams.set('gl', '1');
+    u.searchParams.delete('soft');
+    window.location.href = u.toString();
+  });
   $('reloadPackBtn').addEventListener('click', async () => {
     try { await loadBundledPack(); } catch (err) { toast(`Bundled pack failed: ${err.message}`, 5000); }
   });
@@ -1272,6 +1289,7 @@ function animate(nowMs) {
   const frame = buildFrame(dt);
   state.prevCam = { pos: [...state.cam.pos], yaw: state.cam.yaw, pitch: state.cam.pitch, proj: frame.proj };
 
+  window.__realisBooted = true;
   try {
     state.renderer.render(frame);
   } catch (e) {
@@ -1326,7 +1344,9 @@ async function boot() {
 
   setLoading('Generating biome world…');
   await nextFrame();
-  state.world = generateWorld();
+  state.world = await generateWorld(undefined, (frac) => {
+    setLoading(`Generating island… ${Math.round(frac * 100)}% — first load can take ~30s on phones`);
+  });
   buildBiomeChips();
 
   const s = state.world.spawn;
@@ -1334,18 +1354,29 @@ async function boot() {
   state.cam.yaw = s.yaw;
   state.cam.pitch = s.pitch;
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  const forceSoft = urlParams.has('soft') || (coarsePointer && !urlParams.has('gl'));
+  if (!forceSoft) {
+    state._skipTimer = setTimeout(() => {
+      const b = $('skipShadersBtn');
+      if (b && state.loading) b.hidden = false;
+    }, 6000);
+  }
   setLoading('Initialising renderer…');
   await nextFrame();
   let glError = null;
-  try {
-    state.renderer = new Renderer(canvas);
-  } catch (e) {
-    glError = e;
-    // WebGL2 unavailable (some mobile webviews / old browsers): fall back to
-    // the built-in software renderer so the world stays explorable.
+  if (forceSoft) {
+    try { state.renderer = new SoftRenderer(canvas); } catch (e) { glError = e; }
+  } else {
     try {
-      state.renderer = new SoftRenderer(canvas);
-    } catch { /* reported below */ }
+      state.renderer = new Renderer(canvas);
+    } catch (e) {
+      glError = e;
+      // WebGL2 unavailable (some mobile webviews / old browsers): fall back to
+      // the built-in software renderer so the world stays explorable.
+      try { state.renderer = new SoftRenderer(canvas); } catch { /* reported below */ }
+    }
   }
   if (!state.renderer) {
     $('loading').classList.add('error');
@@ -1360,6 +1391,8 @@ async function boot() {
     state.renderDistance = 96;
     const rdSel = $('renderDistSelect');
     if (rdSel) rdSel.value = '96';
+    const tryGlBtn = $('tryGlBtn');
+    if (tryGlBtn) tryGlBtn.hidden = false;
   }
   resizeCanvas();
   requestAnimationFrame(animate);

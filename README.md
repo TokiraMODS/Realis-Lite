@@ -14,8 +14,7 @@ pipeline.
 Serve the folder over HTTP (ES modules + `fetch` don't work from `file://`):
 
 ```sh
-npm start            # python3 http.server on 0.0.0.0:5173
-# or: python3 -m http.server 5173 --bind 0.0.0.0
+npm start            # node tools/serve.mjs on 0.0.0.0:5173 (no-cache headers)
 ```
 
 Then open `http://localhost:5173/`.

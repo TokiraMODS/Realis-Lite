@@ -17,6 +17,7 @@
     <h1>Realis Lite <span>Sha​der Lab</span></h1>
     <p id="loadingText">Starting…</p>
     <p class="loading-note" id="loadingNote">Loads the bundled Realis shaderpack and compiles it for WebGL2.</p>
+    <button id="skipShadersBtn" class="btn btn-block" hidden>Taking too long? Continue with the fast software renderer</button>
   </div>
 
   <div id="dropOverlay" hidden>
@@ -74,6 +75,7 @@
       </label>
       <label class="check"><input id="autoQualityToggle" type="checkbox" checked /> Auto quality (keeps FPS smooth)</label>
       <label class="check"><input id="simpleToggle" type="checkbox" /> Built-in fallback renderer (ignore pack)</label>
+      <button id="tryGlBtn" class="btn btn-block" hidden>Try full WebGL2 shaders (slow on phones)</button>
       <button id="reloadPackBtn" class="btn btn-block">Reload bundled Realis pack</button>
     </section>
 
@@ -156,6 +158,19 @@
 <script type="importmap">
 { "imports": {} }
 </script>
-<script type="module" src="src/main.js"></script>
+<script>
+window.__realisBootWatchdog = setTimeout(function () {
+  if (!window.__realisBooted) {
+    var card = document.getElementById('loading');
+    var t = document.getElementById('loadingText');
+    var n = document.getElementById('loadingNote');
+    if (card && !card.classList.contains('hidden') && t) {
+      t.textContent = 'Still loading…';
+      if (n) n.textContent = 'First load generates the island and compiles 62 shaders — on phones this can take up to a minute. If nothing changes, pull to refresh or reopen the preview.';
+    }
+  }
+}, 20000);
+</script>
+<script type="module" src="src/main.js?v=3"></script>
 </body>
 </html>

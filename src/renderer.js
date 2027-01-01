@@ -319,7 +319,7 @@ export class Renderer {
   // ---------------------------------------------------------------------------
   // Pack loading / program compilation
   // ---------------------------------------------------------------------------
-  async loadPack(pack, dimension, profileName, overrides) {
+  async loadPack(pack, dimension, profileName, overrides, onProgress = null) {
     this.pack = pack;
     this.dimension = dimension;
     this.profileName = profileName || null;
@@ -368,12 +368,23 @@ export class Renderer {
 
     const stages = pack.listProgramStages(dimension);
     const ordered = PROGRAM_STAGES.filter(s => stages.includes(s));
+    const compileStart = performance.now();
+    const COMPILE_BUDGET_MS = 45000;
+    let stageIdx = 0;
     for (const stage of ordered) {
+      stageIdx++;
+      if (onProgress) onProgress(stage, stageIdx, ordered.length);
+      if (performance.now() - compileStart > COMPILE_BUDGET_MS) {
+        this._installFallback(stage, `Skipped: shader compilation exceeded the ${COMPILE_BUDGET_MS / 1000}s budget on this device; built-in fallback used for this stage.`);
+        continue;
+      }
       try {
         await this._compileStage(stage);
       } catch (e) {
         this.diagnostics.push({ stage, ok: false, fallback: false, log: `internal error: ${e.message}` });
       }
+      // Yield so the loading UI can repaint progress between heavy compiles.
+      await new Promise((r) => setTimeout(r, 0));
     }
     this.stats.programsOk = [...this.programs.values()].filter(p => p.ok).length;
     this.stats.programsFallback = [...this.programs.values()].filter(p => !p.ok && p.program).length;
@@ -381,6 +392,33 @@ export class Renderer {
   }
 
   dirtyTargets() { this._targetsDirty = true; this._shadowDirty = true; }
+
+  // Installs only the built-in fallback program for a stage (no pack compile).
+  _installFallback(stage, reason) {
+    const pack = this.pack;
+    let targets = [0];
+    try {
+      const files = pack.getProgramFiles(stage, this.dimension);
+      if (files.fsh) {
+        const { lines } = expandIncludes(pack, files.fsh, this.dimension);
+        const text = lines.map((l) => l.text).join('\n');
+        const m = text.match(/RENDERTARGETS:\s*([0-9,\s]+)/);
+        if (m) targets = m[1].split(',').map((s) => parseInt(s.trim(), 10)).filter(Number.isFinite);
+      }
+    } catch { /* keep default target */ }
+    const fbSrc = fallbackFragment(stage, targets);
+    const fb = this._linkProgram(SIMPLE_VSH, fbSrc, null, null, true);
+    const entry = {
+      stage, id: ++this.programSeq, className: stageClass(stage),
+      targets, program: fb.program, ok: false,
+      fallback: !!fb.program, log: reason, vshSrc: SIMPLE_VSH, fshSrc: fbSrc,
+      uniforms: new Map(), samplerUniforms: [], attribs: [],
+    };
+    if (fb.program) this._reflect(entry);
+    this.programs.set(stage, entry);
+    this.diagnostics.push({ stage, ok: false, fallback: !!fb.program, log: reason, targets });
+    return entry;
+  }
 
   async _compileStage(stage) {
     const gl = this.gl;

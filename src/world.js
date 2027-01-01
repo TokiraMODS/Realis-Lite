@@ -259,7 +259,11 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // ---------------------------------------------------------------------------
 // World generation
 // ---------------------------------------------------------------------------
-export function generateWorld(seed = 20261004) {
+export async function generateWorld(seed = 20261004, onProgress = null) {
+  const tick = async (frac) => {
+    if (typeof onProgress === 'function') onProgress(frac);
+    await new Promise((r) => setTimeout(r, 0));
+  };
   const rng = mulberry32(seed);
   const W = WORLD_W, D = WORLD_D;
   const idx = (x, z) => (z + HALF_D) * W + (x + HALF_W);
@@ -313,6 +317,7 @@ export function generateWorld(seed = 20261004) {
   const riverX = (z) => -72 + 34 * Math.sin(z * 0.011) + 14 * Math.sin(z * 0.037 + 1.7);
 
   for (let z = -HALF_D; z < HALF_D; z++) {
+    if ((z & 15) === 0) await tick(0.3 * (z + HALF_D) / WORLD_D);
     for (let x = -HALF_W; x < HALF_W; x++) {
       // nearest & second nearest zone centres
       let d1 = Infinity, d2 = Infinity, z1 = null, z2 = null;
@@ -834,7 +839,8 @@ export function generateWorld(seed = 20261004) {
   // ---------------------------------------------------------------------------
   // Meshing
   // ---------------------------------------------------------------------------
-  const meshes = buildMeshes({ heights, biomeAt, zoneAt, columnBlocks, topOverride, voxels, getVoxel, heightAt, emitters, inWorld });
+  await tick(0.35);
+  const meshes = await buildMeshes({ heights, biomeAt, zoneAt, columnBlocks, topOverride, voxels, getVoxel, heightAt, emitters, inWorld, tick });
 
   const biomeList = [];
   const seen = new Set();
@@ -934,7 +940,7 @@ class MeshBuilder {
   }
 }
 
-function buildMeshes(ctx) {
+async function buildMeshes(ctx) {
   const { columnBlocks, topOverride, voxels, getVoxel, heightAt, emitters, inWorld } = ctx;
   const chunkBuilders = new Map(); // `${layer}|${cx},${cz}` -> builder
   let meshId = 0;
@@ -1062,6 +1068,7 @@ function buildMeshes(ctx) {
   const WHITE = [1, 1, 1];
   // Terrain columns ------------------------------------------------------------
   for (let z = -HALF_D; z < HALF_D; z++) for (let x = -HALF_W; x < HALF_W; x++) {
+    if (ctx.tick && x === -HALF_W && (z & 7) === 0) await ctx.tick(0.35 + 0.65 * (z + HALF_D) / (2 * HALF_D));
     const info = columnBlocks(x, z);
     const h = info.h;
     const overrideTop = topOverride.get(`${x},${z}`);
