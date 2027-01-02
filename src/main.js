@@ -364,6 +364,52 @@ function smoothstep(a, b, x) {
   return t * t * (3 - 2 * t);
 }
 
+// Minimal frame used only if buildFrame throws, so the world keeps rendering
+// (and the failure stays visible via toast/console instead of a black screen).
+function emergencyFrame(dt) {
+  const world = state.world;
+  const cam = state.cam;
+  const { forward, right, up } = cameraBasis(cam.yaw, cam.pitch);
+  const backward = [-forward[0], -forward[1], -forward[2]];
+  const aspect = canvas.width / Math.max(1, canvas.height);
+  const near = 0.1, far = 1200;
+  const viewRot = M.basisView(right, up, backward);
+  const proj = M.perspective(state.fov * Math.PI / 180, aspect, near, far);
+  const tDay = (((state.totalTicks % 24000) + 24000) % 24000) / 24000;
+  const sunDir = sunPath(tDay, -30);
+  const moonDir = [-sunDir[0], -sunDir[1], -sunDir[2]];
+  const lightDir = tDay < 0.5 ? sunDir : moonDir;
+  const sRight0 = M.VEC.cross(lightDir, [0, 1, 0]);
+  const sRight = Math.hypot(...sRight0) > 1e-4 ? M.VEC.norm(sRight0) : [1, 0, 0];
+  const sUp = M.VEC.cross(sRight, lightDir);
+  const shadowRot = M.basisView(sRight, sUp, [-lightDir[0], -lightDir[1], -lightDir[2]]);
+  const shadowView = M.multiply(shadowRot, M.translation(lightDir[0] * 160, lightDir[1] * 160, lightDir[2] * 160));
+  const shadowProj = M.ortho(-160, 160, 160, -160, 0.1, 320);
+  const toView = (d) => { const v = M.transformDir(viewRot, d[0], d[1], d[2]); return [v[0] * 100, v[1] * 100, v[2] * 100]; };
+  const biome = world.biomeAt(Math.floor(cam.pos[0]), Math.floor(cam.pos[2]));
+  return {
+    world, cameraPos: [...cam.pos], prevCameraPos: [...cam.pos],
+    viewRot, viewRotInv: M.transpose(viewRot), proj, projInv: M.invert(proj),
+    prevViewRot: viewRot, prevProj: proj,
+    shadowView, shadowViewInv: M.invert(shadowView), shadowProj, shadowProjInv: M.invert(shadowProj),
+    shadowDistance: 160,
+    modelView: M.multiply(viewRot, M.translation(-cam.pos[0], -cam.pos[1], -cam.pos[2])),
+    frustumPlanes: M.frustumPlanes(M.multiply(proj, viewRot)),
+    near, far,
+    sunPosView: toView(sunDir), moonPosView: toView(moonDir), lightPosView: toView(lightDir),
+    fogColor: [0.55, 0.65, 0.85], time: state.time, dt,
+    frameCounter: state.frameCounter, worldTime: state.totalTicks % 24000, moonPhase: 0,
+    sunAngle: tDay, lightDir, rainStrength: state.rainStrength, wetness: state.wetness,
+    thunder: state.thunder, skyFlash: 0, lightningBolt: [0, 0, 0, 0], nightVision: false,
+    centerDepth: 1, isEyeInWater: 0, eyeBrightness: [240, 240], heldLight: 0, biome,
+    renderDistance: state.renderDistance, forceSimple: false,
+    simpleSunColor: [1, 1, 1], simpleSkyColor: [0.3, 0.4, 0.6],
+    simpleFogColor: [0.3, 0.4, 0.6], simpleFogDensity: 0.002,
+    entityMeshes: [], dynamicMeshes: [], blockEntityMeshes: [], translucentEntityMeshes: [],
+    handMeshes: [], handWaterMeshes: [], overlayMeshes: {}, weatherMesh: null, weatherLevel: 0, damagedMesh: null,
+  };
+}
+
 function buildFrame(dt) {
   const world = state.world;
   const cam = state.cam;
@@ -1283,10 +1329,25 @@ function animate(nowMs) {
     if (document.activeElement !== slider) slider.value = v;
   }
 
-  if (state.tour) updateTour(dt);
-  else updateCamera(dt);
+  const reportFrameError = (e) => {
+    console.error('frame error', e);
+    if (!animate._frameErrShown) {
+      animate._frameErrShown = true;
+      toast(`Frame error (fallback frame used so the world keeps rendering): ${e.message}`, 9000);
+    }
+  };
+  try {
+    if (state.tour) updateTour(dt);
+    else updateCamera(dt);
+  } catch (e) { reportFrameError(e); }
 
-  const frame = buildFrame(dt);
+  let frame;
+  try {
+    frame = buildFrame(dt);
+  } catch (e) {
+    reportFrameError(e);
+    frame = emergencyFrame(dt);
+  }
   state.prevCam = { pos: [...state.cam.pos], yaw: state.cam.yaw, pitch: state.cam.pitch, proj: frame.proj };
 
   window.__realisBooted = true;

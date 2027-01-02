@@ -62,6 +62,24 @@ export class SoftRenderer {
   }
 
   render(f) {
+    try {
+      this._renderInner(f);
+    } catch (e) {
+      this.lastError = e;
+      console.error('software render error', e);
+      try {
+        const ctx = this.ctx2d;
+        ctx.fillStyle = '#3a0d0d';
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        ctx.fillStyle = '#ffd7d7';
+        ctx.font = '16px monospace';
+        ctx.fillText(`Software renderer error: ${e.message}`, 16, 32);
+        ctx.fillText('Please report this message. See browser console (F12) for details.', 16, 54);
+      } catch { /* ignore */ }
+    }
+  }
+
+  _renderInner(f) {
     const ctx = this.ctx2d;
     const canvas = this.canvas;
     const W = canvas.width, H = canvas.height;

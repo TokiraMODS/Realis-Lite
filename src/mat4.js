@@ -146,6 +146,9 @@ export function sphereVisible(planes, cx, cy, cz, r) {
   return true;
 }
 
+export function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+export function lerp(a, b, t) { return a + (b - a) * t; }
+
 export const VEC = {
   norm(v) { const l = Math.hypot(v[0],v[1],v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; },
   cross(a,b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; },
