@@ -52,6 +52,74 @@ const A = [
   ['_imidtex', 'FLOAT_VEC4'], ['_imidblock', 'FLOAT_VEC4'], ['at_tangent', 'FLOAT_VEC4'], ['mc_Entity', 'FLOAT_VEC4'],
 ].map(([name, type]) => ({ name, type }));
 const GLBUF = new Set(), GLTEX = new Set(), GLFBO = new Set(), GLVAO = new Set(), GLRB = new Set();
+// --- Link/blit/screen-draw tracking (catches silent-black bug classes) ---
+// SCENARIO env: 0 = all links succeed (varying-checked), 1 = pack programs
+// forced to fail (fallbacks must take over), 2 = final fallback also fails
+// (emergency colortex0 blit must reach the screen).
+const SCENARIO = parseInt(process.env.GLMOCK_SCENARIO || '0', 10);
+const BLIT_LOG = [];
+const LINK_FAILS = { n: 0 };
+const SCREEN_DRAWS = { n: 0 };
+const FB_BIND = { read: null, draw: null, frame: null };
+const FB_ATTACH = new Map();
+function fbAttachTex(fbo, att) { const m = FB_ATTACH.get(fbo); return m ? m.get(att) : undefined; }
+function stripStageConditionals(src, isFS) {
+  const defs = { VSH: !isFS, FSH: isFS };
+  const stack = [];
+  const active = () => stack.every((f) => f.active);
+  const out = [];
+  for (const line of String(src || '').split('\n')) {
+    const m = line.match(/^\s*#\s*(ifdef|ifndef|else|elif|endif)\b\s*([A-Za-z_]\w*)?/);
+    if (m) {
+      const kw = m[1], macro = m[2];
+      if (kw === 'ifdef' || kw === 'ifndef') {
+        let cond = (macro in defs) ? defs[macro] : true;
+        if (kw === 'ifndef') cond = !cond;
+        const pa = active();
+        stack.push({ pa, active: pa && cond, taken: cond });
+      } else if (kw === 'else' || kw === 'elif') {
+        const f = stack[stack.length - 1];
+        if (f) { f.active = f.pa && !f.taken; f.taken = true; }
+      } else if (kw === 'endif') stack.pop();
+      continue;
+    }
+    if (active()) out.push(line);
+  }
+  return out.join('\n');
+}
+function parseVaryings(src, isFS) {
+  const clean = stripStageConditionals(src, isFS).replace(/\/\/.*$/gm, '');
+  const re = /^\s*(?:layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*)?(?:flat\s+|smooth\s+|centroid\s+|noperspective\s+)?(in|out)\s+(?:vec[234]|float|int|uint|bool|mat[234])\s+([A-Za-z_]\w*)/gm;
+  const res = []; let m;
+  while ((m = re.exec(clean))) res.push({ loc: m[1] !== undefined ? +m[1] : null, dir: m[2], name: m[3] });
+  return res;
+}
+function varyingMismatch(vsrc, fsrc) {
+  const outs = parseVaryings(vsrc, false).filter((v) => v.dir === 'out');
+  const names = new Set(outs.map((v) => v.name));
+  const locs = new Set(outs.filter((v) => v.loc !== null).map((v) => v.loc));
+  for (const v of parseVaryings(fsrc, true)) {
+    if (v.dir !== 'in') continue;
+    if (!names.has(v.name) && !(v.loc !== null && locs.has(v.loc))) return v.name;
+  }
+  return null;
+}
+function mockLinkOk(pr) {
+  const sh = pr.__shaders || [];
+  const vs = sh.find((s) => s.__type === C.VERTEX_SHADER);
+  const fs = sh.find((s) => s.__type === C.FRAGMENT_SHADER);
+  if (!vs || !fs) return true;
+  const fsrc = fs.__src || '', vsrc = vs.__src || '';
+  let fail = false, why = '';
+  if (SCENARIO >= 1 && fsrc.includes('#define FSH')) { fail = true; why = 'scenario: pack program forced to fail'; }
+  if (SCENARIO >= 2 && fsrc.includes('pow(c / (1.0')) { fail = true; why = 'scenario: final fallback forced to fail'; }
+  if (!fail) {
+    const miss = varyingMismatch(vsrc, fsrc);
+    if (miss) { fail = true; why = 'varying mismatch: ' + miss; }
+  }
+  if (fail) { LINK_FAILS.n++; if (LINK_FAILS.n <= 5) console.log('  [mockGL] link FAIL (' + why + ')'); }
+  return !fail;
+}
 const glTarget = {
   canvas: null,
   getParameter(p) {
@@ -64,7 +132,10 @@ const glTarget = {
   getContextAttributes() { return {}; },
   getSupportedExtensions() { return []; },
   getShaderPrecisionFormat() { return { rangeMin: 1, rangeMax: 1, precision: 127 }; },
-  createShader() { return {}; }, createProgram() { return { __ul: new Map(), __al: new Map() }; },
+  createShader(type) { return { __type: type, __src: '' }; }, createProgram() { return { __ul: new Map(), __al: new Map(), __shaders: [] }; },
+  shaderSource(s, src) { if (s) s.__src = src; },
+  attachShader(pr, s) { if (pr && s) (pr.__shaders ||= []).push(s); },
+  linkProgram(pr) { if (pr) pr.__linkOk = mockLinkOk(pr); },
   createBuffer() { const b = {}; GLBUF.add(b); return b; },
   createTexture() { const t = {}; GLTEX.add(t); return t; },
   createFramebuffer() { const f = {}; GLFBO.add(f); return f; },
@@ -73,13 +144,33 @@ const glTarget = {
   // Chrome-style type validation on binds (catches record-vs-buffer bugs):
   bindBuffer(t, b) { if (b != null && !GLBUF.has(b)) throw new TypeError("Failed to execute 'bindBuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLBuffer'."); },
   bindTexture(t, tx) { if (tx != null && !GLTEX.has(tx)) throw new TypeError("Failed to execute 'bindTexture' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLTexture'."); },
-  bindFramebuffer(t, f) { if (f != null && !GLFBO.has(f)) throw new TypeError("Failed to execute 'bindFramebuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLFramebuffer'."); },
+  bindFramebuffer(t, f) {
+    if (f != null && !GLFBO.has(f)) throw new TypeError("Failed to execute 'bindFramebuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLFramebuffer'.");
+    if (C.READ_FRAMEBUFFER !== undefined && t === C.READ_FRAMEBUFFER) FB_BIND.read = f;
+    else if (C.DRAW_FRAMEBUFFER !== undefined && t === C.DRAW_FRAMEBUFFER) FB_BIND.draw = f;
+    else { FB_BIND.frame = f; FB_BIND.read = f; FB_BIND.draw = f; }
+  },
+  framebufferTexture2D(target, attachment, texTarget, tex) {
+    let fbo = null;
+    if (C.READ_FRAMEBUFFER !== undefined && target === C.READ_FRAMEBUFFER) fbo = FB_BIND.read;
+    else if (C.DRAW_FRAMEBUFFER !== undefined && target === C.DRAW_FRAMEBUFFER) fbo = FB_BIND.draw;
+    else fbo = FB_BIND.frame;
+    if (fbo) { let m = FB_ATTACH.get(fbo); if (!m) { m = new Map(); FB_ATTACH.set(fbo, m); } m.set(attachment, tex ?? null); }
+  },
+  blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter) {
+    const isColor = C.COLOR_BUFFER_BIT !== undefined && (mask & C.COLOR_BUFFER_BIT) !== 0;
+    const att = isColor ? C.COLOR_ATTACHMENT0 : C.DEPTH_ATTACHMENT;
+    BLIT_LOG.push({ color: isColor, srcFBO: FB_BIND.read, dstFBO: FB_BIND.draw, srcTex: fbAttachTex(FB_BIND.read, att), dstTex: fbAttachTex(FB_BIND.draw, att) });
+  },
+  drawArrays() { if (FB_BIND.draw == null) SCREEN_DRAWS.n++; },
+  drawElements() { if (FB_BIND.draw == null) SCREEN_DRAWS.n++; },
   bindVertexArray(v) { if (v != null && !GLVAO.has(v)) throw new TypeError("Failed to execute 'bindVertexArray' on 'WebGLRenderingContext': parameter 1 is not of type 'WebGLVertexArrayObject'."); },
   bindRenderbuffer(t, r) { if (r != null && !GLRB.has(r)) throw new TypeError("Failed to execute 'bindRenderbuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLRenderbuffer'."); },
   getShaderParameter() { return true; },
   getProgramParameter(pr, p) {
     if (p === C.ACTIVE_UNIFORMS) return U.length;
     if (p === C.ACTIVE_ATTRIBUTES) return A.length;
+    if (C.LINK_STATUS !== undefined && p === C.LINK_STATUS) return !pr || pr.__linkOk !== false;
     return true;
   },
   getActiveUniform(pr, i) { const u = U[i]; return u ? new ActiveInfo(u.name, C[u.type], 1) : null; },
@@ -164,6 +255,15 @@ const renderErrs = errors.filter((e) => e.includes('render error') || e.includes
 console.log(`render/frame errors captured: ${renderErrs.length}`);
 for (const e of renderErrs.slice(0, 2)) console.log('---\n' + e.split('\n').slice(0, 8).join('\n'));
 const calls = parseInt(statCalls, 10) || 0;
-const ok = calls > 0 && renderErrs.length === 0;
+// Every blit must move pixels between different FBOs/textures. A same-FBO
+// blit (the old _copyColorToScratch) is a silent no-op that blacks out all
+// read/write passes -- exactly the failure that mock pixels cannot show.
+const badBlits = BLIT_LOG.filter((b) => b.srcFBO != null && b.dstFBO != null && (b.srcFBO === b.dstFBO || (b.srcTex && b.dstTex && b.srcTex === b.dstTex)));
+const colorBlits = BLIT_LOG.filter((b) => b.color).length;
+console.log(`blits: ${BLIT_LOG.length} total (${colorBlits} color), ${badBlits.length} bad | screen draws: ${SCREEN_DRAWS.n} | link failures: ${LINK_FAILS.n} (scenario ${SCENARIO})`);
+for (const b of badBlits.slice(0, 2)) console.log('bad blit: ' + JSON.stringify({ color: b.color, sameFBO: b.srcFBO === b.dstFBO, sameTex: !!b.srcTex && b.srcTex === b.dstTex }));
+let ok = calls > 0 && renderErrs.length === 0 && badBlits.length === 0 && SCREEN_DRAWS.n > 0;
+if (SCENARIO === 0) ok = ok && LINK_FAILS.n === 0;
+if (SCENARIO >= 1) ok = ok && LINK_FAILS.n > 0;
 console.log(ok ? 'GL MOCK TEST PASSED' : 'GL MOCK TEST FAILED');
 process.exit(ok ? 0 : 1);

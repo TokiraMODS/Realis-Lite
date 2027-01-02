@@ -301,6 +301,8 @@ export class Renderer {
     this.mainFBO = gl.createFramebuffer();
     this.shadowFBO = gl.createFramebuffer();
     this.tempFBO = gl.createFramebuffer();
+    this.blitReadFBO = gl.createFramebuffer();
+    this.blitDrawFBO = gl.createFramebuffer();
     this.vaoCache = new WeakMap();
     this.bufferCache = new WeakMap();
     this.programSeq = 0;
@@ -1124,10 +1126,9 @@ void main() {
       scr = { ...created, w: src.w, h: src.h, token: src.token };
       this.scratch.set(logicalName, scr);
     }
-    const fbo = this.tempFBO;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.blitReadFBO);
     gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, src.tex, 0);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.blitDrawFBO);
     gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, scr.tex, 0);
     gl.blitFramebuffer(0, 0, src.w, src.h, 0, 0, src.w, src.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
@@ -1461,12 +1462,14 @@ void main() {
     if (this._stageEnabled('composite2', f)) this._runFullscreen('composite2', f, values, {});
     if (this._stageEnabled('composite3', f)) this._runFullscreen('composite3', f, values, {});
 
-    // Final to screen
+    // Final to screen. A program-less 'final' stage (real + fallback both
+    // failed to link) must never leave the canvas black: fall back to a
+    // direct colortex0 blit.
+    let finalDrew = false;
     if (this._stageEnabled('final', f)) {
-      this._runFullscreen('final', f, values, { screen: true });
-    } else {
-      this._blitColortex0ToScreen(values);
+      finalDrew = this._runFullscreen('final', f, values, { screen: true });
     }
+    if (!finalDrew) this._blitColortex0ToScreen(values);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
@@ -1475,20 +1478,21 @@ void main() {
     const gl = this.gl;
     // Use a tiny built-in copy program via fullscreen fallback class 'final'
     if (!this._copyProgram) {
+      const vs = `#version 300 es
+precision highp float;
+in vec4 _ivertex;
+in vec4 _itexcoord0;
+out vec2 vUv;
+void main() { vUv = _itexcoord0.xy; gl_Position = _ivertex; }
+`;
       const fs = `#version 300 es
 precision highp float;
 in vec2 vUv;
-in vec2 vLm;
-in vec4 vTint;
-in vec3 vNormal;
-in vec3 vWorld;
-in float vMat;
-in vec2 vMid;
 uniform sampler2D colortex0;
 layout(location = 0) out vec4 pc;
 void main() { pc = texture(colortex0, vUv); }
 `;
-      const r = this._linkProgram(SIMPLE_VSH, fs, null, null, true);
+      const r = this._linkProgram(vs, fs, null, null, true);
       if (r.program) {
         this._copyProgram = { program: r.program, uniforms: new Map(), samplerUniforms: [], attribs: [], id: ++this.programSeq, targets: [0] };
         this._reflect(this._copyProgram);
