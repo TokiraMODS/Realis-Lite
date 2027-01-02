@@ -1192,6 +1192,24 @@ void main() {
     return (t && t.tex) ? this._readTexel(t.tex, (t.w * fx) | 0, (t.h * fy) | 0) : '-';
   }
 
+  _probeGrid(logicalName) {
+    const t = this.targets.get(logicalName);
+    if (!t || !t.tex) return '-';
+    let best = null, bestScore = -1, written = 0;
+    for (const fy of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      for (const fx of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+        const s = this._readTexel(t.tex, (t.w * fx) | 0, (t.h * fy) | 0);
+        const parts = s.split(/[,/]/).map(Number);
+        if (parts.length === 4 && parts.every(Number.isFinite)) {
+          if (parts[3] > 3) written++;
+          const score = parts[0] + parts[1] + parts[2];
+          if (score > bestScore) { bestScore = score; best = s; }
+        }
+      }
+    }
+    return `${best || '-'}#${written}`;
+  }
+
   _probeScreen() {
     const gl = this.gl;
     const px = new Float32Array(4);
@@ -1435,7 +1453,7 @@ void main() {
     this._renderShadow(f, values, world);
     if (this._stageEnabled('prepare', f)) {
       this._runFullscreen('prepare', f, values, { targets: ['colortex6'] });
-      if (probe) { probe.c6 = this._probeTexPx('colortex6', 128, 64); probe.c6L = this._probeTexPx('colortex6', 0, 130); probe.at = this._readTexel(this.atlas, 16, 16); }
+      if (probe) { probe.c6 = this._probeTexPx('colortex6', 128, 64); probe.c6L = this._probeTexPx('colortex6', 0, 130); probe.at = this._readTexel(this.atlas, 16, 496); }
     }
 
     // Clear gbuffer
@@ -1478,7 +1496,7 @@ void main() {
       this._drawLayer('gbuffers_weather', [f.weatherMesh], f, values, { depthWrite: false, cull: false, blend: 'blend', uniforms: { alphaTestRef: 0 } });
     }
 
-    if (probe) probe.c4 = this._probeTexF('colortex4', 0.5, 0.12);
+    if (probe) probe.c4 = this._probeGrid('colortex4');
     // depthtex1 = opaque depth copy
     this._copyDepth0To1();
 
@@ -1515,7 +1533,7 @@ void main() {
     // Final to screen. A program-less 'final' stage (real + fallback both
     // failed to link) must never leave the canvas black: fall back to a
     // direct colortex0 blit.
-    if (probe) { probe.c0 = this._probeTexF('colortex0', 0.5, 0.12); probe.c0c = this._probeTexF('colortex0', 0.5, 0.5); }
+    if (probe) probe.c0 = this._probeGrid('colortex0');
     let finalDrew = false;
     if (this._stageEnabled('final', f)) {
       finalDrew = this._runFullscreen('final', f, values, { screen: true });
@@ -1523,7 +1541,7 @@ void main() {
     if (!finalDrew) this._blitColortex0ToScreen(values);
     if (probe) {
       probe.scr = this._probeScreen();
-      this.stats.probe = `OK${this.stats.programsOk ?? '?'} FB${this.stats.programsFallback ?? '?'} sy:${((f.lightDir && f.lightDir[1]) || 0).toFixed(2)} at:${probe.at || '-'} c6:${probe.c6 || '-'} L:${probe.c6L || '-'} c4b:${probe.c4 || '-'} c0b:${probe.c0 || '-'} c0c:${probe.c0c || '-'} scr:${probe.scr}`;
+      this.stats.probe = `OK${this.stats.programsOk ?? '?'} FB${this.stats.programsFallback ?? '?'} at:${probe.at || '-'} c6:${probe.c6 || '-'} L:${probe.c6L || '-'} c4g:${probe.c4 || '-'} c0g:${probe.c0 || '-'} scr:${probe.scr}`;
     }
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
