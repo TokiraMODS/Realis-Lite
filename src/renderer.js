@@ -728,19 +728,14 @@ void main() {
     const gl = this.gl;
     const data = mesh.attributes[key];
     if (!data) return null;
-    let buf = perMesh.get(key);
     const version = mesh.version || 0;
-    if (!buf) {
-      buf = gl.createBuffer();
-      perMesh.set(key, { buf, version });
-    }
-    if (perMesh.get(key).version !== version || mesh.dynamic) {
+    let rec = perMesh.get(key);
+    if (!rec) { rec = { buf: gl.createBuffer(), version: -1 }; perMesh.set(key, rec); }
+    const buf = rec.buf;
+    if (rec.version !== version || mesh.dynamic) {
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, data, mesh.dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
-      perMesh.get(key).version = version;
-    }
-    if (mesh.dynamic && !mesh._indicesUploaded) {
-      // handled below
+      rec.version = version;
     }
     return buf;
   }
@@ -810,9 +805,9 @@ void main() {
       const declared = comps.get(attrib.type) || maxComps;
       const size = Math.min(declared, maxComps);
       gl.enableVertexAttribArray(loc);
-      if (attrKey && mesh.attributes[attrKey]) {
-        const buf = this._bufferFor(mesh, attrKey);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      const attrBuf = attrKey ? this._bufferFor(mesh, attrKey) : null;
+      if (attrBuf) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, attrBuf);
         gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
       } else {
         gl.bindBuffer(gl.ARRAY_BUFFER, this._zeroBuffer);

@@ -51,6 +51,7 @@ const A = [
   ['_itexcoord0', 'FLOAT_VEC4'], ['_itexcoord1', 'FLOAT_VEC4'], ['_ient', 'FLOAT_VEC4'],
   ['_imidtex', 'FLOAT_VEC4'], ['_imidblock', 'FLOAT_VEC4'], ['at_tangent', 'FLOAT_VEC4'], ['mc_Entity', 'FLOAT_VEC4'],
 ].map(([name, type]) => ({ name, type }));
+const GLBUF = new Set(), GLTEX = new Set(), GLFBO = new Set(), GLVAO = new Set(), GLRB = new Set();
 const glTarget = {
   canvas: null,
   getParameter(p) {
@@ -64,8 +65,17 @@ const glTarget = {
   getSupportedExtensions() { return []; },
   getShaderPrecisionFormat() { return { rangeMin: 1, rangeMax: 1, precision: 127 }; },
   createShader() { return {}; }, createProgram() { return { __ul: new Map(), __al: new Map() }; },
-  createBuffer() { return {}; }, createTexture() { return {}; }, createFramebuffer() { return {}; },
-  createVertexArray() { return {}; }, createRenderbuffer() { return {}; },
+  createBuffer() { const b = {}; GLBUF.add(b); return b; },
+  createTexture() { const t = {}; GLTEX.add(t); return t; },
+  createFramebuffer() { const f = {}; GLFBO.add(f); return f; },
+  createVertexArray() { const v = {}; GLVAO.add(v); return v; },
+  createRenderbuffer() { const r = {}; GLRB.add(r); return r; },
+  // Chrome-style type validation on binds (catches record-vs-buffer bugs):
+  bindBuffer(t, b) { if (b != null && !GLBUF.has(b)) throw new TypeError("Failed to execute 'bindBuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLBuffer'."); },
+  bindTexture(t, tx) { if (tx != null && !GLTEX.has(tx)) throw new TypeError("Failed to execute 'bindTexture' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLTexture'."); },
+  bindFramebuffer(t, f) { if (f != null && !GLFBO.has(f)) throw new TypeError("Failed to execute 'bindFramebuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLFramebuffer'."); },
+  bindVertexArray(v) { if (v != null && !GLVAO.has(v)) throw new TypeError("Failed to execute 'bindVertexArray' on 'WebGLRenderingContext': parameter 1 is not of type 'WebGLVertexArrayObject'."); },
+  bindRenderbuffer(t, r) { if (r != null && !GLRB.has(r)) throw new TypeError("Failed to execute 'bindRenderbuffer' on 'WebGLRenderingContext': parameter 2 is not of type 'WebGLRenderbuffer'."); },
   getShaderParameter() { return true; },
   getProgramParameter(pr, p) {
     if (p === C.ACTIVE_UNIFORMS) return U.length;
@@ -97,8 +107,9 @@ function makeEl(tag = 'div') {
       _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); },
       toggle(c, f) { f ? this._s.add(c) : this._s.delete(c); }, contains(c) { return this._s.has(c); },
     },
-    addEventListener() {}, removeEventListener() {}, appendChild(c) { this.children.push(c); },
-    append(...cs) { this.children.push(...cs); },
+    addEventListener() {}, removeEventListener() {},
+    appendChild(c) { this.children.push(c); if (this.tagName === 'SELECT') this.options.push(c); },
+    append(...cs) { for (const c of cs) this.appendChild(c); },
     setPointerCapture() {}, releasePointerCapture() {},
     querySelectorAll: () => [], querySelector: () => null,
     getContext: (t) => (t === 'webgl2' ? mockGL : ctx2d),
