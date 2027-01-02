@@ -997,9 +997,22 @@ void main() {
           case gl.BOOL_VEC2: gl.uniform2i(loc, ...boolArr(arr(v), 2)); break;
           case gl.BOOL_VEC3: gl.uniform3i(loc, ...boolArr(arr(v), 3)); break;
           case gl.BOOL_VEC4: gl.uniform4i(loc, ...boolArr(arr(v), 4)); break;
-          case gl.FLOAT_MAT4: gl.uniformMatrix4fv(loc, false, v); break;
-          case gl.FLOAT_MAT3: gl.uniformMatrix3fv(loc, false, v); break;
-          case gl.FLOAT_MAT2: gl.uniformMatrix2fv(loc, false, v); break;
+          case gl.FLOAT_MAT4: case gl.FLOAT_MAT3: case gl.FLOAT_MAT2: {
+            // Compat values may be arrays of matrices (e.g. _itextureMatrix
+            // is [I,I,I,I]); uniformMatrix*fv needs ONE flat sequence or the
+            // call is INVALID_VALUE and the uniform stays zero -- which
+            // collapsed every texture coordinate to (0,0) and made the whole
+            // scene sample a single black texel.
+            let flat = v;
+            if (v && v.length && v[0] && typeof v[0] === 'object') {
+              const tmp = [];
+              for (const m of v) for (let i = 0; i < m.length; i++) tmp.push(m[i]);
+              flat = new Float32Array(tmp);
+            } else if (v && !ArrayBuffer.isView(v)) flat = new Float32Array(v);
+            const fn = info.type === gl.FLOAT_MAT4 ? gl.uniformMatrix4fv : info.type === gl.FLOAT_MAT3 ? gl.uniformMatrix3fv : gl.uniformMatrix2fv;
+            fn.call(gl, loc, false, flat);
+            break;
+          }
           default: break;
         }
       } catch (e) { /* wrong-shaped value; skip */ }
