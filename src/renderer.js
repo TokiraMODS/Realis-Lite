@@ -286,6 +286,7 @@ export class Renderer {
     this.programs = new Map(); // stage -> entry
     this.diagnostics = [];
     this.simpleMode = false;
+    this._ready = false; // true once a pack has finished compiling
     this.simplePrograms = null;
 
     this.targets = new Map(); // logical name -> {tex, w, h, format, internal}
@@ -325,6 +326,7 @@ export class Renderer {
     this.profileName = profileName || null;
     this.overrides = overrides || {};
     this.effectiveSettings = computeEffectiveSettings(pack, profileName, overrides);
+    this._ready = false;
     this.programs.clear();
     this.diagnostics = [];
     this._resetCustomUniformState();
@@ -386,6 +388,7 @@ export class Renderer {
       // Yield so the loading UI can repaint progress between heavy compiles.
       await new Promise((r) => setTimeout(r, 0));
     }
+    this._ready = true;
     this.stats.programsOk = [...this.programs.values()].filter(p => p.ok).length;
     this.stats.programsFallback = [...this.programs.values()].filter(p => !p.ok && p.program).length;
     return this.diagnostics;
@@ -563,15 +566,17 @@ void main() {
       const info = gl.getActiveUniform(p, i);
       if (!info) continue;
       const loc = gl.getUniformLocation(p, info.name);
-      entry.uniforms.set(info.name, { ...info, location: loc });
-      if (isSamplerType(info.type, gl)) entry.samplerUniforms.push(info);
+      // NOTE: copy fields explicitly — WebGLActiveInfo properties live on the
+      // prototype in Chrome, so {...info} would silently drop `name`.
+      entry.uniforms.set(info.name, { name: info.name, type: info.type, size: info.size, location: loc });
+      if (isSamplerType(info.type, gl)) entry.samplerUniforms.push({ name: info.name, type: info.type, size: info.size });
     }
     const nA = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES);
     entry.attribs = [];
     for (let i = 0; i < nA; i++) {
       const info = gl.getActiveAttrib(p, i);
       if (!info) continue;
-      entry.attribs.push({ ...info, location: gl.getAttribLocation(p, info.name) });
+      entry.attribs.push({ name: info.name, type: info.type, size: info.size, location: gl.getAttribLocation(p, info.name) });
     }
   }
 
@@ -755,6 +760,7 @@ void main() {
   }
 
   _aliasForAttrib(name) {
+    if (typeof name !== 'string' || !name) return [null, 4];
     const n = name.toLowerCase().replace(/\[\d+\]$/, '');
     if (n === '_ivertex' || n === 'position' || n === 'pos' || n === 'vertex') return ['position', 4];
     if (n === '_inormal' || n === 'normal') return ['normal', 3];
@@ -1004,6 +1010,7 @@ void main() {
   }
 
   _resolveSamplerTexture(name) {
+    if (typeof name !== 'string' || !name) return this.atlas;
     const n = name.replace(/\[\d+\]$/, '');
     const lower = n.toLowerCase();
     if (/^colortex\d+$/.test(lower)) {
@@ -1361,6 +1368,9 @@ void main() {
   // Main render
   // ---------------------------------------------------------------------------
   render(f) {
+    // Nothing to draw with until a pack has finished compiling (the app loop
+    // runs concurrently with loadPack); simple mode compiles lazily instead.
+    if (!this._ready && !this.simpleMode) return;
     const gl = this.gl;
     this.stats.drawCalls = 0;
     this.stats.triangles = 0;

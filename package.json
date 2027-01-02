@@ -6,6 +6,6 @@
   "description": "Browser-based Minecraft Java shaderpack lab (Iris/OptiFine) with an explorable all-biomes world.",
   "scripts": {
     "start": "node tools/serve.mjs",
-    "test": "node tools/test-pack.mjs && node tools/test-boot.mjs"
+    "test": "node tools/test-pack.mjs && node tools/test-boot.mjs && node tools/test-glmock.mjs"
   }
 }
