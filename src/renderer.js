@@ -612,7 +612,7 @@ void main() {
     switch (tok) {
       case 'RGBA16F': return { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT };
       case 'RGBA32F': return { internal: gl.RGBA32F, format: gl.RGBA, type: gl.FLOAT };
-      case 'RGB16F': case 'R11F_G11F_B10F': return { internal: gl.R11F_G11F_B10F, format: gl.RGB, type: gl.HALF_FLOAT };
+      case 'RGB16F': case 'R11F_G11F_B10F': return { internal: gl.R11F_G11F_B10F, format: gl.RGB, type: gl.FLOAT };
       case 'RG16F': return { internal: gl.RG16F, format: gl.RG, type: gl.HALF_FLOAT };
       case 'R16F': return { internal: gl.R16F, format: gl.RED, type: gl.HALF_FLOAT };
       case 'RGBA8': default: return { internal: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE };
@@ -1152,6 +1152,32 @@ void main() {
     return Object.keys(overrides).length ? overrides : null;
   }
 
+  // Diagnostic pixel probes: values x100 (HDR clamps at 999), 'X' = NaN/Inf.
+  _fmtProbe(px) {
+    const f = (v) => (Number.isFinite(v) ? String(Math.max(0, Math.min(999, Math.round(v * 100)))) : 'X');
+    return `${f(px[0])},${f(px[1])},${f(px[2])}/${f(px[3])}`;
+  }
+
+  _probeTex(logicalName) {
+    const gl = this.gl;
+    const t = this.targets.get(logicalName);
+    if (!t || !t.tex) return '-';
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.tempFBO);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const px = new Float32Array(4);
+    gl.readPixels(t.w >> 1, t.h >> 1, 1, 1, gl.RGBA, gl.FLOAT, px);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    return this._fmtProbe(px);
+  }
+
+  _probeScreen() {
+    const gl = this.gl;
+    const px = new Float32Array(4);
+    gl.readPixels(this.canvas.width >> 1, this.canvas.height >> 1, 1, 1, gl.RGBA, gl.FLOAT, px);
+    return this._fmtProbe(px);
+  }
+
   _generateMipmaps(logicalName) {
     const t = this.targets.get(logicalName);
     if (!t || !t.canMip) return;
@@ -1374,6 +1400,7 @@ void main() {
     this.ensureTargets(w, h);
     f.viewWidth = w; f.viewHeight = h;
     const values = this._buildUniformValues(f);
+    const probe = ((f.frameCounter % 30) === 0) ? {} : null;
 
     if (this.simpleMode || !this.pack || this.programs.size === 0 || f.forceSimple) {
       this._renderSimple(f, values);
@@ -1387,6 +1414,7 @@ void main() {
     this._renderShadow(f, values, world);
     if (this._stageEnabled('prepare', f)) {
       this._runFullscreen('prepare', f, values, { targets: ['colortex6'] });
+      if (probe) probe.c6 = this._probeTex('colortex6');
     }
 
     // Clear gbuffer
@@ -1429,6 +1457,7 @@ void main() {
       this._drawLayer('gbuffers_weather', [f.weatherMesh], f, values, { depthWrite: false, cull: false, blend: 'blend', uniforms: { alphaTestRef: 0 } });
     }
 
+    if (probe) probe.c4 = this._probeTex('colortex4');
     // depthtex1 = opaque depth copy
     this._copyDepth0To1();
 
@@ -1465,11 +1494,16 @@ void main() {
     // Final to screen. A program-less 'final' stage (real + fallback both
     // failed to link) must never leave the canvas black: fall back to a
     // direct colortex0 blit.
+    if (probe) probe.c0 = this._probeTex('colortex0');
     let finalDrew = false;
     if (this._stageEnabled('final', f)) {
       finalDrew = this._runFullscreen('final', f, values, { screen: true });
     }
     if (!finalDrew) this._blitColortex0ToScreen(values);
+    if (probe) {
+      probe.scr = this._probeScreen();
+      this.stats.probe = `OK${this.stats.programsOk ?? '?'} FB${this.stats.programsFallback ?? '?'} c6:${probe.c6} c4:${probe.c4} c0:${probe.c0} scr:${probe.scr} cv:${w}x${h}`;
+    }
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }

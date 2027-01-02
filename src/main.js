@@ -1374,6 +1374,8 @@ function animate(nowMs) {
     $('statFps').textContent = `${Math.round(Math.min(fpsEMA, 999))} fps`;
     $('statCalls').textContent = `${state.renderer.stats.drawCalls} calls`;
     $('statTris').textContent = `${(state.renderer.stats.triangles / 1000).toFixed(0)}k tris`;
+    const probeStr = state.renderer.stats.probe;
+    $('statPack').textContent = (state.renderer.simpleMode ? 'fallback renderer' : (state.packName || 'no pack')) + (probeStr ? ' · ' + probeStr : '');
     const ticks = Math.floor(state.totalTicks % 24000);
     const hour = ((ticks + 6000) % 24000) / 1000;
     const hh = String(Math.floor(hour)).padStart(2, '0');
